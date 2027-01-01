@@ -359,6 +359,158 @@ class FeatureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             map_styles([make_comment(0, 0.0)], [], profile)
 
+    def test_style_mapping_density_sweep_monotonicity(self):
+        default = default_profile()
+        high_density_weight = replace(
+            default,
+            hot_weight_density=0.85,
+            hot_weight_keyword=0.15,
+        )
+        comment = make_comment(0, 0.0, "普通弹幕", color=0xFFFFFF)
+        ratios = [step / 10.0 for step in range(11)]
+
+        for profile in (default, high_density_weight):
+            weight_sum = (
+                profile.hot_weight_density + profile.hot_weight_keyword
+            )
+            for kw_weight in (0.0, 0.4, 0.8, 1.0):
+                font_sizes: list[int] = []
+                alphas: list[int] = []
+                for ratio in ratios:
+                    hot_score = (
+                        profile.hot_weight_density * ratio
+                        + profile.hot_weight_keyword * kw_weight
+                    ) / weight_sum
+                    feature = FeatureVector(
+                        comment_index=0,
+                        time=0.0,
+                        density=ratio * profile.density_saturation,
+                        density_ratio=ratio,
+                        keyword_weight=kw_weight,
+                        hot_score=hot_score,
+                        brightness=0.4,
+                        saliency=0.2,
+                    )
+                    style = map_style(feature, comment, profile)
+                    self.assertGreaterEqual(
+                        style.font_size,
+                        profile.min_font_size,
+                    )
+                    self.assertLessEqual(
+                        style.font_size,
+                        profile.max_font_size,
+                    )
+                    self.assertGreaterEqual(style.alpha, 0)
+                    self.assertLessEqual(style.alpha, profile.alpha_max)
+                    font_sizes.append(style.font_size)
+                    alphas.append(style.alpha)
+
+                for prev, curr in zip(font_sizes, font_sizes[1:]):
+                    self.assertLessEqual(curr, prev)
+                for prev, curr in zip(alphas, alphas[1:]):
+                    self.assertGreaterEqual(curr, prev)
+
+                if kw_weight == 0.0:
+                    self.assertEqual(font_sizes[0], profile.base_font_size)
+                    self.assertEqual(font_sizes[-1], profile.min_font_size)
+                    self.assertEqual(alphas[0], profile.alpha_base)
+                    self.assertGreater(alphas[-1], alphas[0])
+
+    def test_style_mapping_boundaries_and_alpha_cap(self):
+        profile = default_profile()
+        comment = make_comment(0, 0.0, "边界测试", color=0xFFFFFF)
+
+        ordinary_peak = FeatureVector(
+            comment_index=0,
+            time=0.0,
+            density=profile.density_saturation,
+            density_ratio=1.0,
+            keyword_weight=0.0,
+            hot_score=0.55,
+            brightness=0.5,
+            saliency=0.0,
+        )
+        ordinary_style = map_style(ordinary_peak, comment, profile)
+        self.assertEqual(ordinary_style.font_size, profile.min_font_size)
+        self.assertEqual(
+            ordinary_style.alpha,
+            profile.alpha_base + profile.alpha_density_decay,
+        )
+
+        prominent_peak = FeatureVector(
+            comment_index=0,
+            time=0.0,
+            density=profile.density_saturation,
+            density_ratio=1.0,
+            keyword_weight=1.0,
+            hot_score=1.0,
+            brightness=0.5,
+            saliency=0.0,
+        )
+        prominent_style = map_style(prominent_peak, comment, profile)
+        self.assertEqual(prominent_style.font_size, profile.max_font_size)
+        self.assertEqual(prominent_style.alpha, profile.alpha_base)
+
+        high_decay_profile = replace(
+            profile,
+            alpha_base=40,
+            alpha_density_decay=200,
+            alpha_max=190,
+        )
+        capped_style = map_style(ordinary_peak, comment, high_decay_profile)
+        self.assertEqual(capped_style.alpha, high_decay_profile.alpha_max)
+
+    def test_style_mapping_low_vs_high_density_scenarios(self):
+        profile = default_profile()
+        low_density_comments = [
+            make_comment(0, 1.0, "普通路过"),
+            make_comment(1, 20.0, "名场面来了"),
+        ]
+        low_features = extract_features(low_density_comments, [], profile)
+        low_styles = map_styles(
+            low_density_comments,
+            low_features.vectors,
+            profile,
+        )
+
+        burst_comments = [
+            make_comment(index, 5.0 + index * 0.05, "普通弹幕")
+            for index in range(12)
+        ] + [make_comment(12, 5.3, "高能名场面")]
+        burst_features = extract_features(burst_comments, [], profile)
+        burst_styles = map_styles(
+            burst_comments,
+            burst_features.vectors,
+            profile,
+        )
+
+        # Low density: ordinary comment stays near base size and stays opaque.
+        self.assertLess(low_styles[0].font_size, profile.base_font_size)
+        self.assertGreater(low_styles[0].font_size, profile.min_font_size)
+        self.assertEqual(low_styles[1].font_size, profile.max_font_size)
+        self.assertEqual(low_styles[1].alpha, profile.alpha_base)
+
+        # High density: ordinary burst comments shrink to min_font_size and fade
+        # strongly, while prominent burst comment stays enlarged and opaque.
+        ordinary_burst_style = burst_styles[6]
+        prominent_burst_style = burst_styles[-1]
+        self.assertEqual(ordinary_burst_style.font_size, profile.min_font_size)
+        self.assertLess(ordinary_burst_style.font_size, low_styles[0].font_size)
+        self.assertGreater(ordinary_burst_style.alpha, low_styles[0].alpha)
+        self.assertEqual(
+            prominent_burst_style.font_size,
+            profile.max_font_size,
+        )
+        self.assertEqual(prominent_burst_style.alpha, profile.alpha_base)
+        self.assertGreater(
+            prominent_burst_style.font_size,
+            ordinary_burst_style.font_size,
+        )
+        self.assertLess(
+            prominent_burst_style.alpha,
+            ordinary_burst_style.alpha,
+        )
+
 
 class LayoutTests(unittest.TestCase):
     def test_lane_geometry_and_text_width(self):
@@ -609,6 +761,26 @@ class PipelineTests(unittest.TestCase):
                 )
             self.assertEqual(code, 1)
             self.assertIn("error", stderr.getvalue())
+
+    def test_sample_burst_shrinks_ordinary_comments_and_reduces_collisions(self):
+        profile = default_profile()
+        with tempfile.TemporaryDirectory() as tmp:
+            output_path = Path(tmp) / "preview.ass"
+            report_path = Path(tmp) / "report.json"
+            report = run_pipeline(
+                ROOT / "samples" / "sample_comments.json",
+                ROOT / "samples" / "frame_saliency.json",
+                ROOT / "config" / "default_profile.json",
+                output_path,
+                report_path,
+            )
+
+        self.assertEqual(report["styles"]["min_font_size"], profile.min_font_size)
+        self.assertLess(report["styles"]["min_font_size"], profile.base_font_size)
+        self.assertEqual(report["styles"]["max_font_size"], profile.max_font_size)
+        self.assertGreater(report["styles"]["max_alpha"], 76)
+        self.assertLessEqual(report["styles"]["max_alpha"], profile.alpha_max)
+        self.assertLess(report["layout"]["collision_count"], 11)
 
 
 if __name__ == "__main__":
