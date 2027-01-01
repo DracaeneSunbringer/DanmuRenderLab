@@ -7,9 +7,11 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -41,7 +43,12 @@ from danmu_lab.ingest import (
     parse_frames,
     parse_profile,
 )
-from danmu_lab.layout import estimate_text_width, lane_geometry, layout_comments
+from danmu_lab.layout import (
+    _saliency_cost,
+    estimate_text_width,
+    lane_geometry,
+    layout_comments,
+)
 from danmu_lab.schema import (
     DanmakuComment,
     FeatureVector,
@@ -451,6 +458,307 @@ class LayoutTests(unittest.TestCase):
         result = run_layout(comments, profile=profile)
         self.assertEqual(result.placements, ())
         self.assertEqual(result.collision_count, 0)
+
+    def test_saliency_single_region_score_scaling(self):
+        low = SaliencyRegion(0.0, 0.0, 1.0, 0.25, 0.01)
+        high = SaliencyRegion(0.0, 0.0, 1.0, 0.25, 1.00)
+        low_cost = _saliency_cost([low], 0.05, 0.15)
+        high_cost = _saliency_cost([high], 0.05, 0.15)
+        self.assertAlmostEqual(low_cost, 0.01, places=6)
+        self.assertAlmostEqual(high_cost, 1.00, places=6)
+        self.assertLess(low_cost, high_cost)
+
+    def test_saliency_multi_region_monotonicity(self):
+        first = SaliencyRegion(0.2, 0.0, 0.6, 0.25, 0.5)
+        second = SaliencyRegion(0.2, 0.0, 0.6, 0.25, 0.4)
+        unrelated = SaliencyRegion(0.0, 0.8, 0.1, 0.1, 1.0)
+
+        base_cost = _saliency_cost([first], 0.05, 0.15, 0.2, 0.8)
+        with_unrelated = _saliency_cost([first, unrelated], 0.05, 0.15, 0.2, 0.8)
+        with_overlap = _saliency_cost([first, second], 0.05, 0.15, 0.2, 0.8)
+
+        self.assertAlmostEqual(with_unrelated, base_cost, places=6)
+        self.assertGreater(with_overlap, base_cost)
+        self.assertAlmostEqual(with_overlap, 1.0 - (1.0 - 0.5) * (1.0 - 0.4), places=6)
+
+    def test_tall_subject_coverage_vs_thin_grazing(self):
+        profile = default_profile()
+        tall_frame = FrameFeature(
+            time=1.0,
+            brightness=0.5,
+            saliency=1.0,
+            regions=(SaliencyRegion(0.2, 0.075, 0.6, 0.85, 1.0),),
+        )
+        # Fill all 11 fixed-top lanes so middle lanes must be placed inside the 0.85-tall subject.
+        comments = [make_comment(i, 1.0, "高能测试", mode=5) for i in range(11)]
+        result = run_layout(comments, frames=[tall_frame], profile=profile)
+        by_lane = {item.lane: item for item in result.placements}
+        self.assertAlmostEqual(by_lane[3].saliency_cost, 1.0, places=5)
+        self.assertFalse(by_lane[3].avoids_saliency)
+
+        # Thin grazing region touching only a small slice of lane 0.
+        lane_count, lane_height = lane_geometry(profile)
+        self.assertGreater(lane_count, 3)
+        band_top = profile.margin_y / profile.screen_height
+        thin_height = (lane_height * 0.1) / profile.screen_height
+        grazing = SaliencyRegion(0.0, band_top, 1.0, thin_height, 1.0)
+        grazing_cost = _saliency_cost(
+            [grazing],
+            band_top,
+            band_top + lane_height / profile.screen_height,
+        )
+        self.assertAlmostEqual(grazing_cost, 0.1, places=5)
+
+    def test_horizontal_disjointness_for_centered_fixed_comments(self):
+        profile = default_profile()
+        edge_frame = FrameFeature(
+            time=1.0,
+            brightness=0.5,
+            saliency=0.95,
+            regions=(SaliencyRegion(0.0, 0.0, 0.1, 1.0, 0.95),),
+        )
+        comments = [
+            make_comment(0, 1.0, "顶部居中", mode=5),
+            make_comment(1, 1.0, "底部居中", mode=4),
+        ]
+        result = run_layout(comments, frames=[edge_frame], profile=profile)
+        for placement in result.placements:
+            self.assertEqual(placement.lane, 0)
+            self.assertEqual(placement.saliency_cost, 0.0)
+            self.assertTrue(placement.avoids_saliency)
+
+    def test_temporal_lifespan_sampling_for_moving_subject(self):
+        profile = default_profile()
+        # Clear at t=0.0, salient top region appears at t=2.0 (midway through lifespan).
+        frames = [
+            FrameFeature(time=0.0, brightness=0.5, saliency=0.0, regions=()),
+            FrameFeature(
+                time=2.0,
+                brightness=0.5,
+                saliency=0.95,
+                regions=(SaliencyRegion(0.2, 0.0, 0.6, 0.25, 0.95),),
+            ),
+        ]
+        fixed_result = run_layout(
+            [make_comment(0, 0.0, "顶部固定", mode=5)],
+            frames=frames,
+            profile=profile,
+        )
+        self.assertGreaterEqual(fixed_result.placements[0].lane, 3)
+        self.assertEqual(fixed_result.placements[0].saliency_cost, 0.0)
+
+        scroll_result = run_layout(
+            [make_comment(0, 0.0, "滚动弹幕", mode=1)],
+            frames=frames,
+            profile=profile,
+        )
+        self.assertGreaterEqual(scroll_result.placements[0].lane, 3)
+        self.assertEqual(scroll_result.placements[0].saliency_cost, 0.0)
+
+        # Far-left region disappears before scrolling comment reaches left side.
+        early_left_frames = [
+            FrameFeature(
+                time=0.0,
+                brightness=0.5,
+                saliency=0.95,
+                regions=(SaliencyRegion(0.0, 0.0, 0.1, 0.25, 0.95),),
+            ),
+            FrameFeature(time=3.0, brightness=0.5, saliency=0.0, regions=()),
+        ]
+        disjoint_scroll = run_layout(
+            [make_comment(0, 0.0, "右侧出发", mode=1)],
+            frames=early_left_frames,
+            profile=profile,
+        )
+        self.assertEqual(disjoint_scroll.placements[0].lane, 0)
+        self.assertEqual(disjoint_scroll.placements[0].saliency_cost, 0.0)
+
+    def test_heap_deque_occupancy_equivalence_and_boundaries(self):
+        profile = default_profile()
+        comments = [
+            make_comment(
+                i,
+                (i % 25) * 0.15,
+                ("短" if i % 3 == 0 else ("中等长度弹幕" if i % 3 == 1 else "非常长的测试弹幕内容ABC")),
+                mode=(1 if i % 4 else (5 if i % 2 else 4)),
+            )
+            for i in range(120)
+        ]
+        frames = [
+            FrameFeature(
+                time=0.0,
+                brightness=0.5,
+                saliency=0.8,
+                regions=(SaliencyRegion(0.25, 0.0, 0.5, 0.25, 0.8),),
+            ),
+            FrameFeature(
+                time=2.0,
+                brightness=0.5,
+                saliency=0.7,
+                regions=(SaliencyRegion(0.25, 0.7, 0.5, 0.25, 0.7),),
+            ),
+        ]
+        features = extract_features(comments, frames, profile)
+        styles = map_styles(comments, features.vectors, profile)
+        actual = layout_comments(
+            comments,
+            features.vectors,
+            styles,
+            frames,
+            profile,
+        )
+
+        # Reference linear-scan occupancy verification on exact same placements order.
+        lane_count, _ = lane_geometry(profile)
+        scroll_occ: list[list[float]] = [[] for _ in range(lane_count)]
+        fixed_occ: dict[str, list[list[float]]] = {
+            "top": [[] for _ in range(lane_count)],
+            "bottom": [[] for _ in range(lane_count)],
+        }
+        ref_conflicts = 0
+        ref_conflicting = 0
+        ref_usage = {
+            "scroll": [0] * lane_count,
+            "top": [0] * lane_count,
+            "bottom": [0] * lane_count,
+        }
+        for placement in actual.placements:
+            start = placement.start_time
+            lane = placement.lane
+            kind = placement.kind
+            if kind == "scroll":
+                kept = [rel for rel in scroll_occ[lane] if rel > start]
+                scroll_occ[lane] = kept
+                expected_conflicts = len(kept)
+                scroll_occ[lane].append(
+                    start
+                    + (placement.text_width + profile.scroll_gap_px)
+                    / profile.scroll_speed
+                )
+            else:
+                kept = [rel for rel in fixed_occ[kind][lane] if rel > start]
+                fixed_occ[kind][lane] = kept
+                expected_conflicts = len(kept)
+                fixed_occ[kind][lane].append(
+                    placement.end_time + profile.fixed_gap_seconds
+                )
+            self.assertEqual(placement.conflicts, expected_conflicts)
+            ref_conflicts += expected_conflicts
+            if expected_conflicts > 0:
+                ref_conflicting += 1
+            ref_usage[kind][lane] += 1
+
+        self.assertEqual(actual.collision_count, ref_conflicts)
+        self.assertEqual(actual.conflicting_placements, ref_conflicting)
+        self.assertEqual(actual.lane_usage, ref_usage)
+
+        # Exact boundary release test for fixed and scrolling comments.
+        fixed_release = 1.0 + profile.fixed_duration + profile.fixed_gap_seconds
+        boundary_fixed = run_layout(
+            [
+                make_comment(0, 1.0, "第一条", mode=5),
+                make_comment(1, fixed_release, "刚好释放", mode=5),
+            ],
+            profile=profile,
+        )
+        self.assertEqual(boundary_fixed.collision_count, 0)
+        self.assertEqual(boundary_fixed.placements[0].lane, 0)
+        self.assertEqual(boundary_fixed.placements[1].lane, 0)
+
+    def test_feature_regions_reuse_unsorted_frames_and_validation(self):
+        profile = default_profile()
+        # Length mismatch raises ValueError.
+        with self.assertRaises(ValueError):
+            layout_comments([make_comment(0, 1.0)], [], [], [], profile)
+
+        # When frames is empty, layout_comments reads precomputed FeatureVector.regions.
+        comments = [
+            make_comment(0, 5.0, "后发", mode=5),
+            make_comment(1, 1.0, "先发", mode=5),
+        ]
+        top_regions = (SaliencyRegion(0.0, 0.0, 1.0, 0.25, 0.9),)
+        features = [
+            FeatureVector(0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, regions=()),
+            FeatureVector(1, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.9, regions=top_regions),
+        ]
+        styles = map_styles(comments, features, profile)
+        result = layout_comments(comments, features, styles, [], profile)
+        by_index = {p.comment.index: p for p in result.placements}
+        self.assertGreaterEqual(by_index[1].lane, 3)
+        self.assertEqual(by_index[0].lane, 0)
+
+        # Unsorted frames, duplicate timestamps, and midpoint ties match sorted order.
+        unsorted_frames = [
+            FrameFeature(10.0, 0.5, 0.9, (SaliencyRegion(0.0, 0.0, 1.0, 0.25, 0.9),)),
+            FrameFeature(0.0, 0.5, 0.0, ()),
+            FrameFeature(10.0, 0.5, 0.0, ()),
+        ]
+        sorted_frames = sorted(unsorted_frames, key=lambda item: item.time)
+        test_comments = [
+            make_comment(0, 5.0, "中点", mode=5),
+            make_comment(1, 10.0, "重复时间戳", mode=5),
+            make_comment(2, 12.0, "之后", mode=5),
+        ]
+        r_unsorted = run_layout(test_comments, frames=unsorted_frames, profile=profile)
+        r_sorted = run_layout(test_comments, frames=sorted_frames, profile=profile)
+        self.assertEqual(
+            [(p.lane, p.saliency_cost) for p in r_unsorted.placements],
+            [(p.lane, p.saliency_cost) for p in r_sorted.placements],
+        )
+
+    def test_saliency_vertical_overlap_cached_per_frame(self):
+        profile = default_profile()
+        frame = FrameFeature(
+            time=1.0,
+            brightness=0.5,
+            saliency=0.8,
+            regions=(
+                SaliencyRegion(0.1, 0.0, 0.4, 0.2, 0.8),
+                SaliencyRegion(0.5, 0.7, 0.4, 0.2, 0.7),
+            ),
+        )
+        comments = [
+            make_comment(i, 1.0 + i * 0.05, f"缓存测试{i}", mode=(1 if i % 3 == 0 else (5 if i % 3 == 1 else 4)))
+            for i in range(200)
+        ]
+        features = extract_features(comments, [frame], profile)
+        styles = map_styles(comments, features.vectors, profile)
+
+        lane_count, _ = lane_geometry(profile)
+        orig_vertical = SaliencyRegion.vertical_overlap
+        call_count = 0
+
+        def counted_vertical(self, top, bottom):
+            nonlocal call_count
+            call_count += 1
+            return orig_vertical(self, top, bottom)
+
+        with patch.object(SaliencyRegion, "vertical_overlap", counted_vertical):
+            layout_comments(comments, features.vectors, styles, [frame], profile)
+
+        # At most 2 orientations (top/scroll + bottom) * lane_count * num_regions.
+        self.assertLessEqual(call_count, 2 * lane_count * len(frame.regions))
+
+    def test_burst_scaling_performance_regression(self):
+        profile = default_profile()
+        burst = [
+            make_comment(
+                i,
+                (i % 500) * 0.01,
+                f"弹幕内容{i % 17}" * ((i % 3) + 1),
+                mode=(1 if i % 5 else (5 if i % 2 else 4)),
+            )
+            for i in range(4000)
+        ]
+        features = extract_features(burst, [], profile)
+        styles = map_styles(burst, features.vectors, profile)
+
+        started = time.perf_counter()
+        result = layout_comments(burst, features.vectors, styles, [], profile)
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(len(result.placements), 4000)
+        self.assertLess(elapsed, 0.6)
 
 
 class AssExporterTests(unittest.TestCase):
