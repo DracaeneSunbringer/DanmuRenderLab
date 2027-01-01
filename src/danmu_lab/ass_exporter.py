@@ -42,11 +42,32 @@ def format_ass_override_color(color: int) -> str:
     return f"&H{blue:02X}{green:02X}{red:02X}&"
 
 
+_DISALLOWED_FONT_CHARS = {",", "\r", "\n", "\u2028", "\u2029"}
+
+
+def _validate_ass_font_name(font_name: str) -> str:
+    """Validate that a font name cannot break or inject ASS Style fields."""
+    if not isinstance(font_name, str) or not font_name.strip():
+        raise ValueError("font_name must be a non-empty string")
+    for ch in font_name:
+        if ch in _DISALLOWED_FONT_CHARS or ord(ch) < 32 or ord(ch) == 127:
+            raise ValueError(
+                "font_name must not contain commas, newlines, or control characters"
+            )
+    return font_name.strip()
+
+
 def escape_ass_text(text: str) -> str:
-    """Neutralize newlines, override braces and backslash sequences."""
-    normalized = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
-    normalized = normalized.replace("\\", "\\\\")
-    normalized = normalized.replace("{", "\\{").replace("}", "\\}")
+    """Neutralize newlines, override braces and backslash control sequences."""
+    normalized = (
+        text.replace("\r\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .replace("\u2028", " ")
+        .replace("\u2029", " ")
+    )
+    normalized = normalized.replace("\\", "\\\u200b")
+    normalized = normalized.replace("{", "\uff5b").replace("}", "\uff5d")
     return normalized
 
 
@@ -55,6 +76,7 @@ def render_ass(
     profile: RenderProfile,
 ) -> str:
     """Render a complete ASS document from layout placements."""
+    font_name = _validate_ass_font_name(profile.font_name)
     primary = format_ass_style_color(0xFFFFFF)
     secondary = format_ass_style_color(0x0000FF)
     outline = format_ass_style_color(0x000000)
@@ -79,7 +101,7 @@ def render_ass(
             "Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
         (
-            f"Style: Default,{profile.font_name},{profile.base_font_size},"
+            f"Style: Default,{font_name},{profile.base_font_size},"
             f"{primary},{secondary},{outline},{back},"
             f"0,0,0,0,100,100,0,0,1,{profile.outline_min:.2f},"
             f"{profile.shadow:.2f},7,{profile.margin_x},{profile.margin_x},"
@@ -140,10 +162,11 @@ def write_ass(
     profile: RenderProfile,
 ) -> Path:
     """Write an ASS document to disk, creating parent directories."""
+    content = render_ass(placements, profile)
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
-        render_ass(placements, profile),
+        content,
         encoding="utf-8",
         newline="\n",
     )

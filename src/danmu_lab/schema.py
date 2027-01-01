@@ -48,13 +48,24 @@ class SaliencyRegion:
     score: float
 
     def vertical_overlap(self, top: float, bottom: float) -> float:
-        """Return the fraction of this region's height inside [top, bottom]."""
-        if self.height <= 0.0 or bottom <= top:
+        """Return the fraction of [top, bottom] covered by this region."""
+        band_height = bottom - top
+        if self.height <= 0.0 or band_height <= 0.0:
             return 0.0
         region_top = self.y
         region_bottom = self.y + self.height
         overlap = max(0.0, min(bottom, region_bottom) - max(top, region_top))
-        return min(1.0, overlap / self.height)
+        return min(1.0, overlap / band_height)
+
+    def horizontal_overlap(self, left: float, right: float) -> float:
+        """Return the fraction of [left, right] covered by this region."""
+        band_width = right - left
+        if self.width <= 0.0 or band_width <= 0.0:
+            return 0.0
+        region_left = self.x
+        region_right = self.x + self.width
+        overlap = max(0.0, min(right, region_right) - max(left, region_left))
+        return min(1.0, overlap / band_width)
 
 
 @dataclass(frozen=True)
