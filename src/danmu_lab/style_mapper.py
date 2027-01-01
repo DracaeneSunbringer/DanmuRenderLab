@@ -38,14 +38,17 @@ def map_style(
     profile: RenderProfile,
 ) -> StyleSpec:
     """Derive font size, alpha decay and contrast-compensated outline."""
-    hot_score = _clamp(feature.hot_score, 0.0, 1.0)
+    prominence = _clamp(feature.keyword_weight, 0.0, 1.0)
     density_ratio = _clamp(feature.density_ratio, 0.0, 1.0)
     brightness = _clamp(feature.brightness, 0.0, 1.0)
     saliency = _clamp(feature.saliency, 0.0, 1.0)
 
     scaled_size = (
         profile.base_font_size
-        + (profile.max_font_size - profile.base_font_size) * hot_score
+        + (profile.max_font_size - profile.base_font_size) * prominence
+        - (profile.base_font_size - profile.min_font_size)
+        * density_ratio
+        * (1.0 - prominence)
     )
     font_size = round(
         _clamp(
@@ -55,10 +58,10 @@ def map_style(
         )
     )
 
-    # ASS alpha: 0 is opaque and 255 is fully transparent. Non-hot comments
-    # fade more strongly during dense periods while hot comments stay clear.
+    # ASS alpha: 0 is opaque and 255 is fully transparent. Ordinary comments
+    # fade more strongly during dense periods while prominent comments stay clear.
     alpha_value = profile.alpha_base + (
-        profile.alpha_density_decay * density_ratio * (1.0 - hot_score)
+        profile.alpha_density_decay * density_ratio * (1.0 - prominence)
     )
     alpha = round(_clamp(alpha_value, 0.0, float(profile.alpha_max)))
 
