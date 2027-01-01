@@ -65,15 +65,24 @@ def _parse_color(value: Any, name: str) -> int:
         raise IngestError(f"{name} must be an RGB color")
     if isinstance(value, int):
         color = value
+    elif isinstance(value, float) and value.is_integer():
+        color = int(value)
     elif isinstance(value, str):
         text = value.strip()
-        try:
-            if text.startswith("#"):
-                color = int(text[1:], 16)
-            else:
+        if text.startswith("#"):
+            hex_part = text[1:]
+            if len(hex_part) not in (3, 6) or any(
+                ch not in "0123456789abcdefABCDEF" for ch in hex_part
+            ):
+                raise IngestError(f"{name} must be a 3- or 6-digit hex color")
+            if len(hex_part) == 3:
+                hex_part = "".join(ch * 2 for ch in hex_part)
+            color = int(hex_part, 16)
+        else:
+            try:
                 color = int(text, 0)
-        except ValueError as exc:
-            raise IngestError(f"{name} must be an RGB color") from exc
+            except ValueError as exc:
+                raise IngestError(f"{name} must be an RGB color") from exc
     else:
         raise IngestError(f"{name} must be an RGB color")
     if not 0 <= color <= 0xFFFFFF:
@@ -126,8 +135,9 @@ def parse_comments(data: Any) -> tuple[list[DanmakuComment], list[str]]:
             warnings.append(f"comment[{position}]: skipped, time must be >= 0")
             continue
 
+        raw_mode = item.get("mode")
         try:
-            mode = _as_int(item.get("mode", 1), "mode")
+            mode = 1 if raw_mode is None else _as_int(raw_mode, "mode")
         except IngestError as exc:
             warnings.append(f"comment[{position}]: skipped, {exc}")
             continue
@@ -135,14 +145,20 @@ def parse_comments(data: Any) -> tuple[list[DanmakuComment], list[str]]:
             warnings.append(f"comment[{position}]: skipped, unsupported mode {mode}")
             continue
 
+        raw_color = item.get("color")
         try:
-            color = _parse_color(item.get("color", 0xFFFFFF), "color")
+            color = 0xFFFFFF if raw_color is None else _parse_color(raw_color, "color")
         except IngestError as exc:
             warnings.append(f"comment[{position}]: skipped, {exc}")
             continue
 
-        raw_user = item.get("user", "")
-        user = raw_user if isinstance(raw_user, str) else str(raw_user)
+        raw_user = item.get("user")
+        if raw_user is None:
+            user = ""
+        elif isinstance(raw_user, str):
+            user = raw_user
+        else:
+            user = str(raw_user)
 
         comment = DanmakuComment(
             index=0,
@@ -299,6 +315,10 @@ def parse_profile(data: Any) -> RenderProfile:
         raise IngestError("screen width/height must be > 0")
 
     font_name = _field_str(font, "name", "font")
+    if any(ch in font["name"] for ch in (",", "\r", "\n")):
+        raise IngestError(
+            "font.name must not contain commas or newline characters"
+        )
     base_font_size = _field_int(font, "base_size", "font")
     min_font_size = _field_int(font, "min_size", "font")
     max_font_size = _field_int(font, "max_size", "font")
@@ -307,13 +327,15 @@ def parse_profile(data: Any) -> RenderProfile:
         raise IngestError("font.min_size must be > 0")
     if not min_font_size <= base_font_size <= max_font_size:
         raise IngestError("font sizes must satisfy min_size <= base_size <= max_size")
-    if line_height_ratio <= 0.0:
-        raise IngestError("font.line_height_ratio must be > 0")
+    if line_height_ratio < 1.0:
+        raise IngestError("font.line_height_ratio must be >= 1.0")
 
     margin_x = _field_int(margins, "x", "margins")
     margin_y = _field_int(margins, "y", "margins")
     if margin_x < 0 or margin_y < 0:
         raise IngestError("margins must be >= 0")
+    if 2 * margin_x >= screen_width:
+        raise IngestError("horizontal margins leave no space for comments")
     if 2 * margin_y >= screen_height:
         raise IngestError("vertical margins leave no space for tracks")
 
