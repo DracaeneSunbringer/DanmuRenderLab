@@ -305,9 +305,7 @@ class IngestTests(unittest.TestCase):
 
     def test_profile_validation_rejects_unsafe_values(self):
         raw = json.loads(
-            (ROOT / "config" / "default_profile.json").read_text(
-                encoding="utf-8"
-            )
+            (ROOT / "config" / "default_profile.json").read_text(encoding="utf-8")
         )
 
         # Boundary: line_height_ratio == 1.0 is allowed, < 1.0 is rejected.
@@ -1448,14 +1446,19 @@ class PipelineTests(unittest.TestCase):
                 os.chdir(tmp_path)
                 stdout = io.StringIO()
                 stderr = io.StringIO()
-                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                with (
+                    contextlib.redirect_stdout(stdout),
+                    contextlib.redirect_stderr(stderr),
+                ):
                     code = main([])
             finally:
                 os.chdir(original_cwd)
 
             self.assertEqual(code, 0)
             self.assertEqual(stderr.getvalue(), "")
-            report = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))
+            report = json.loads(
+                (tmp_path / "out" / "report.json").read_text(encoding="utf-8")
+            )
             self.assertGreater(report["inputs"]["comments"], 20)
             self.assertGreater(report["inputs"]["frames"], 5)
             self.assertIn(f"frames={report['inputs']['frames']}", stdout.getvalue())
