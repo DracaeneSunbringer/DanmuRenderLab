@@ -6,6 +6,7 @@ import contextlib
 import ctypes
 import io
 import json
+import os
 import sys
 import tempfile
 import time
@@ -252,6 +253,86 @@ class IngestTests(unittest.TestCase):
             parse_comments({"not_comments": []})
         with self.assertRaises(IngestError):
             parse_frames({"frames": "bad"})
+
+    def test_parse_color_shorthand_float_and_invalid_hex(self):
+        data = [
+            {"time": 1.0, "color": "#FFF", "text": "三位白色"},
+            {"time": 2.0, "color": "#0fA", "text": "三位青色"},
+            {"time": 3.0, "color": 16777215.0, "text": "整数浮点"},
+            {"time": 4.0, "color": 0.0, "text": "零浮点"},
+            {"time": 5.0, "color": "#1234", "text": "四位非法"},
+            {"time": 6.0, "color": "#12", "text": "两位非法"},
+            {"time": 7.0, "color": "#+FF", "text": "带符号非法"},
+            {"time": 8.0, "color": "#1_2345", "text": "带下划线非法"},
+            {"time": 9.0, "color": 16777215.5, "text": "非整数浮点"},
+            {"time": 10.0, "color": float("nan"), "text": "NaN颜色"},
+            {"time": 11.0, "color": float("inf"), "text": "Inf颜色"},
+        ]
+        comments, warnings = parse_comments(data)
+
+        self.assertEqual(len(comments), 4)
+        self.assertEqual(len(warnings), 7)
+        self.assertEqual(comments[0].color, 0xFFFFFF)
+        self.assertEqual(comments[1].color, 0x00FFAA)
+        self.assertEqual(comments[2].color, 0xFFFFFF)
+        self.assertEqual(comments[3].color, 0x000000)
+
+    def test_parse_comments_explicit_null_optional_fields(self):
+        data = [
+            {
+                "time": 1.0,
+                "mode": None,
+                "color": None,
+                "user": None,
+                "text": "显式空值",
+            },
+            {
+                "time": 2.0,
+                "mode": 1,
+                "color": 0,
+                "user": "",
+                "text": "纯黑颜色",
+            },
+        ]
+        comments, warnings = parse_comments(data)
+
+        self.assertEqual(warnings, [])
+        self.assertEqual(len(comments), 2)
+        self.assertEqual(comments[0].mode, 1)
+        self.assertEqual(comments[0].color, 0xFFFFFF)
+        self.assertEqual(comments[0].user, "")
+        self.assertEqual(comments[1].color, 0x000000)
+
+    def test_profile_validation_rejects_unsafe_values(self):
+        raw = json.loads(
+            (ROOT / "config" / "default_profile.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+        # Boundary: line_height_ratio == 1.0 is allowed, < 1.0 is rejected.
+        valid_ratio = json.loads(json.dumps(raw))
+        valid_ratio["font"]["line_height_ratio"] = 1.0
+        self.assertEqual(parse_profile(valid_ratio).line_height_ratio, 1.0)
+
+        bad_ratio = json.loads(json.dumps(raw))
+        bad_ratio["font"]["line_height_ratio"] = 0.5
+        with self.assertRaises(IngestError):
+            parse_profile(bad_ratio)
+
+        # Horizontal margins must leave positive width (2 * margin_x < screen_width).
+        for margin_x in (960, 1000):
+            bad_margin = json.loads(json.dumps(raw))
+            bad_margin["margins"]["x"] = margin_x
+            with self.assertRaises(IngestError):
+                parse_profile(bad_margin)
+
+        # ASS-breaking characters in font.name must be rejected.
+        for bad_name in ("Arial,Bold\nEvil", "Arial,Bold", "Arial\n", "Arial\r"):
+            bad_font = json.loads(json.dumps(raw))
+            bad_font["font"]["name"] = bad_name
+            with self.assertRaises(IngestError):
+                parse_profile(bad_font)
 
 
 class FeatureTests(unittest.TestCase):
@@ -1295,6 +1376,190 @@ class PipelineTests(unittest.TestCase):
                 )
             self.assertEqual(code, 1)
             self.assertIn("error", stderr.getvalue())
+
+    def test_cli_custom_comments_defaults_to_frameless(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            comments_path = tmp_path / "custom.json"
+            output_path = tmp_path / "preview.ass"
+            report_path = tmp_path / "report.json"
+            comments_path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "time": 8.0,
+                            "mode": None,
+                            "color": "#FFF",
+                            "user": None,
+                            "text": "自定义弹幕",
+                        },
+                        {
+                            "time": 9.0,
+                            "color": 16777215.0,
+                            "text": "第二条",
+                        },
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = main(
+                    [
+                        "--comments",
+                        str(comments_path),
+                        "--output",
+                        str(output_path),
+                        "--report",
+                        str(report_path),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("frames=0", stdout.getvalue())
+            self.assertEqual(stderr.getvalue(), "")
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["inputs"]["comments"], 2)
+            self.assertEqual(report["inputs"]["frames"], 0)
+            self.assertEqual(report["inputs"]["warnings"], [])
+            self.assertEqual(report["layout"]["mean_saliency_cost"], 0.0)
+            self.assertGreaterEqual(report["layout"]["lane_usage"]["scroll"][0], 1)
+            self.assertEqual(report["output"]["events"], 2)
+            ass_content = output_path.read_text(encoding="utf-8")
+            self.assertIn("\\c&HFFFFFF&", ass_content)
+            self.assertNotIn("\\c&HFF0F00&", ass_content)
+
+            # run_pipeline also supports frames_path=None directly.
+            direct_report = run_pipeline(
+                comments_path,
+                output_path=tmp_path / "direct.ass",
+                report_path=tmp_path / "direct_report.json",
+            )
+            self.assertEqual(direct_report["inputs"]["frames"], 0)
+            self.assertEqual(direct_report["output"]["events"], 2)
+
+    def test_cli_zero_args_loads_demo_frames_and_no_frames_disables_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            original_cwd = Path.cwd()
+            try:
+                os.chdir(tmp_path)
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    code = main([])
+            finally:
+                os.chdir(original_cwd)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr.getvalue(), "")
+            report = json.loads((tmp_path / "out" / "report.json").read_text(encoding="utf-8"))
+            self.assertGreater(report["inputs"]["comments"], 20)
+            self.assertGreater(report["inputs"]["frames"], 5)
+            self.assertIn(f"frames={report['inputs']['frames']}", stdout.getvalue())
+
+            # --no-frames disables bundled demo frames even when --comments is omitted.
+            no_frames_out = tmp_path / "no_frames.ass"
+            no_frames_report = tmp_path / "no_frames_report.json"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = main(
+                    [
+                        "--no-frames",
+                        "--output",
+                        str(no_frames_out),
+                        "--report",
+                        str(no_frames_report),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("frames=0", stdout.getvalue())
+            saved = json.loads(no_frames_report.read_text(encoding="utf-8"))
+            self.assertGreater(saved["inputs"]["comments"], 20)
+            self.assertEqual(saved["inputs"]["frames"], 0)
+
+    def test_cli_all_skipped_comments_warnings_and_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bad_comments_path = tmp_path / "all_bad.json"
+            bad_comments_path.write_text(
+                json.dumps(
+                    [
+                        {"time": -1.0, "text": "负时间"},
+                        {"time": 1.0, "text": ""},
+                        {"time": 2.0, "mode": 9, "text": "非法模式"},
+                        {"time": 3.0, "color": "#1234", "text": "非法颜色"},
+                        {"mode": 1, "text": "缺时间"},
+                        "not-an-object",
+                        {"time": 4.0, "color": 12.5, "text": "非整数浮点"},
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            output_path = tmp_path / "bad.ass"
+            report_path = tmp_path / "bad_report.json"
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = main(
+                    [
+                        "--comments",
+                        str(bad_comments_path),
+                        "--output",
+                        str(output_path),
+                        "--report",
+                        str(report_path),
+                    ]
+                )
+            self.assertEqual(code, 2)
+            err_text = stderr.getvalue()
+            self.assertIn("warnings=7", err_text)
+            self.assertIn("comment[0]:", err_text)
+            self.assertIn("comment[4]:", err_text)
+            self.assertNotIn("comment[5]:", err_text)
+            self.assertIn("2 more warning(s)", err_text)
+            self.assertIn("all input comments were skipped", err_text)
+
+            # With --allow-empty, warnings are still shown on stderr but exit code is 0.
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = main(
+                    [
+                        "--comments",
+                        str(bad_comments_path),
+                        "--output",
+                        str(output_path),
+                        "--report",
+                        str(report_path),
+                        "--allow-empty",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertIn("warnings=7", stderr.getvalue())
+
+            # A genuinely empty comment list exits 0 without --allow-empty.
+            empty_path = tmp_path / "empty.json"
+            empty_path.write_text("[]", encoding="utf-8")
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = main(
+                    [
+                        "--comments",
+                        str(empty_path),
+                        "--output",
+                        str(tmp_path / "empty.ass"),
+                        "--report",
+                        str(tmp_path / "empty_report.json"),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr.getvalue(), "")
 
     def test_cli_neutralizes_override_and_backslash_injection(self):
         with tempfile.TemporaryDirectory() as tmp:

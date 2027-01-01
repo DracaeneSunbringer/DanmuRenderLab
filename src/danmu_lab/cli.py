@@ -24,6 +24,12 @@ from danmu_lab.layout import layout_comments
 from danmu_lab.style_mapper import map_styles
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_COMMENTS_PATH = PROJECT_ROOT / "samples" / "sample_comments.json"
+DEFAULT_FRAMES_PATH = PROJECT_ROOT / "samples" / "frame_saliency.json"
+DEFAULT_PROFILE_PATH = PROJECT_ROOT / "config" / "default_profile.json"
+DEFAULT_OUTPUT_PATH = Path("out") / "preview.ass"
+DEFAULT_REPORT_PATH = Path("out") / "report.json"
+MAX_STDERR_WARNINGS = 5
 
 
 def _span(values: Sequence[float]) -> tuple[float | None, float | None]:
@@ -43,41 +49,58 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--comments",
         type=Path,
-        default=PROJECT_ROOT / "samples" / "sample_comments.json",
-        help="path to standard danmaku JSON",
+        default=None,
+        help=(
+            "path to standard danmaku JSON "
+            "(defaults to bundled sample_comments.json)"
+        ),
     )
-    parser.add_argument(
+    frame_group = parser.add_mutually_exclusive_group()
+    frame_group.add_argument(
         "--frames",
         type=Path,
-        default=PROJECT_ROOT / "samples" / "frame_saliency.json",
-        help="path to frame brightness/saliency JSON",
+        default=None,
+        help=(
+            "path to frame brightness/saliency JSON "
+            "(defaults to bundled sample frames only when --comments is also omitted)"
+        ),
+    )
+    frame_group.add_argument(
+        "--no-frames",
+        action="store_true",
+        help="run without frame brightness/saliency data",
     )
     parser.add_argument(
         "--profile",
         type=Path,
-        default=PROJECT_ROOT / "config" / "default_profile.json",
+        default=DEFAULT_PROFILE_PATH,
         help="path to render profile JSON",
     )
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("out") / "preview.ass",
+        default=DEFAULT_OUTPUT_PATH,
         help="output ASS file path",
     )
     parser.add_argument(
         "--report",
         type=Path,
-        default=Path("out") / "report.json",
+        default=DEFAULT_REPORT_PATH,
         help="output JSON report path",
+    )
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="exit with status 0 even when all input comments are skipped",
     )
     return parser
 
 
 def run_pipeline(
     comments_path: str | Path,
-    frames_path: str | Path,
-    profile_path: str | Path,
-    output_path: str | Path,
+    frames_path: str | Path | None = None,
+    profile_path: str | Path = DEFAULT_PROFILE_PATH,
+    output_path: str | Path = DEFAULT_OUTPUT_PATH,
     report_path: str | Path | None = None,
 ) -> dict:
     """Execute the full pipeline and return a serializable report."""
@@ -85,7 +108,10 @@ def run_pipeline(
 
     profile = load_profile(profile_path)
     comments, comment_warnings = load_comments(comments_path)
-    frames, frame_warnings = load_frames(frames_path)
+    if frames_path is None:
+        frames, frame_warnings = [], []
+    else:
+        frames, frame_warnings = load_frames(frames_path)
 
     feature_result = extract_features(comments, frames, profile)
     styles = map_styles(comments, feature_result.vectors, profile)
@@ -176,10 +202,22 @@ def run_pipeline(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    comments_path = (
+        args.comments if args.comments is not None else DEFAULT_COMMENTS_PATH
+    )
+    if args.no_frames:
+        frames_path = None
+    elif args.frames is not None:
+        frames_path = args.frames
+    elif args.comments is None:
+        frames_path = DEFAULT_FRAMES_PATH
+    else:
+        frames_path = None
+
     try:
         report = run_pipeline(
-            args.comments,
-            args.frames,
+            comments_path,
+            frames_path,
             args.profile,
             args.output,
             args.report,
@@ -212,11 +250,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"events={report['output']['events']} "
         f"elapsed_ms={report['elapsed_ms']}"
     )
-    if inputs["warnings"]:
+    warnings = inputs["warnings"]
+    if warnings:
         print(
-            f"[DanmuRenderLab] warnings={len(inputs['warnings'])} "
-            "(see report JSON for details)"
+            f"[DanmuRenderLab] warnings={len(warnings)} "
+            "(see report JSON for details)",
+            file=sys.stderr,
         )
+        for warning in warnings[:MAX_STDERR_WARNINGS]:
+            print(f"[DanmuRenderLab] warning: {warning}", file=sys.stderr)
+        if len(warnings) > MAX_STDERR_WARNINGS:
+            remaining = len(warnings) - MAX_STDERR_WARNINGS
+            print(
+                f"[DanmuRenderLab] ... and {remaining} more warning(s)",
+                file=sys.stderr,
+            )
+
+    all_comments_skipped = inputs["comments"] == 0 and any(
+        warning.startswith("comment[") for warning in warnings
+    )
+    if all_comments_skipped and not args.allow_empty:
+        print(
+            "[DanmuRenderLab] error: all input comments were skipped "
+            "(pass --allow-empty to allow empty output)",
+            file=sys.stderr,
+        )
+        return 2
     return 0
 
 

@@ -79,10 +79,12 @@ python -m unittest discover -s tests -v
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--comments` | `samples/sample_comments.json` | 标准弹幕 JSON 路径 |
-| `--frames` | `samples/frame_saliency.json` | 帧级亮度/显著性 JSON 路径 |
+| `--frames` | 仅未指定 `--comments` 时默认 `samples/frame_saliency.json`，否则不加载帧数据 | 帧级亮度/显著性 JSON 路径 |
+| `--no-frames` | `false` | 显式禁用帧级亮度/显著性数据，使用中性默认值 |
 | `--profile` | `config/default_profile.json` | 渲染策略配置路径 |
 | `--output` | `out/preview.ass` | 输出的 ASS 字幕文件路径 |
 | `--report` | `out/report.json` | 输出的 JSON 统计报告路径 |
+| `--allow-empty` | `false` | 当所有输入弹幕均被跳过时仍返回退出码 `0`（默认返回 `2`） |
 
 ## 输入数据格式
 
@@ -102,7 +104,7 @@ python -m unittest discover -s tests -v
 
 - `time`：出现时间（秒，非负）。
 - `mode`：`1`/`2`/`3` 为滚动弹幕，`5` 为顶部固定弹幕，`4` 为底部固定弹幕；其他模式会被跳过并记录警告。
-- `color`：RGB 整数（`0..0xFFFFFF`），也兼容 `#RRGGBB` 或 `0xRRGGBB` 字符串。
+- `color`：RGB 整数（`0..0xFFFFFF`，兼容整数值浮点数），也兼容 `#RGB`、`#RRGGBB` 或 `0xRRGGBB` 字符串；缺省或 `null` 时默认为 `0xFFFFFF`。
 - `user`：可选，缺省为空字符串。
 - `text`：弹幕文本，必填且不能为空。
 
