@@ -21,6 +21,7 @@ from danmu_lab.ingest import (
     load_profile,
 )
 from danmu_lab.layout import layout_comments
+from danmu_lab.schema import FrameFeature
 from danmu_lab.style_mapper import map_styles
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -51,8 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "path to standard danmaku JSON "
-            "(defaults to bundled sample_comments.json)"
+            "path to standard danmaku JSON (defaults to bundled sample_comments.json)"
         ),
     )
     frame_group = parser.add_mutually_exclusive_group()
@@ -108,6 +108,8 @@ def run_pipeline(
 
     profile = load_profile(profile_path)
     comments, comment_warnings = load_comments(comments_path)
+    frames: list[FrameFeature]
+    frame_warnings: list[str]
     if frames_path is None:
         frames, frame_warnings = [], []
     else:
@@ -253,8 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     warnings = inputs["warnings"]
     if warnings:
         print(
-            f"[DanmuRenderLab] warnings={len(warnings)} "
-            "(see report JSON for details)",
+            f"[DanmuRenderLab] warnings={len(warnings)} (see report JSON for details)",
             file=sys.stderr,
         )
         for warning in warnings[:MAX_STDERR_WARNINGS]:
