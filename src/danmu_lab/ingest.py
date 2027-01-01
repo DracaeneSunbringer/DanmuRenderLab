@@ -278,6 +278,26 @@ def _field_str(section: dict[str, Any], key: str, label: str) -> str:
     return value.strip()
 
 
+_DISALLOWED_FONT_CHARS = {",", "\r", "\n", "\u2028", "\u2029"}
+
+
+def _field_font_name(section: dict[str, Any], key: str, label: str) -> str:
+    if key not in section:
+        raise IngestError(f"profile missing field: {label}.{key}")
+    raw_value = section[key]
+    if not isinstance(raw_value, str):
+        raise IngestError(f"profile field {label}.{key} must be a non-empty string")
+    for ch in raw_value:
+        if ch in _DISALLOWED_FONT_CHARS or ord(ch) < 32 or ord(ch) == 127:
+            raise IngestError(
+                f"profile field {label}.{key} must not contain commas, newlines, or control characters"
+            )
+    value = raw_value.strip()
+    if not value:
+        raise IngestError(f"profile field {label}.{key} must be a non-empty string")
+    return value
+
+
 def parse_profile(data: Any) -> RenderProfile:
     """Parse and validate a render profile JSON object."""
     root = _require_mapping(data, "profile")
@@ -298,7 +318,7 @@ def parse_profile(data: Any) -> RenderProfile:
     if screen_width <= 0 or screen_height <= 0:
         raise IngestError("screen width/height must be > 0")
 
-    font_name = _field_str(font, "name", "font")
+    font_name = _field_font_name(font, "name", "font")
     base_font_size = _field_int(font, "base_size", "font")
     min_font_size = _field_int(font, "min_size", "font")
     max_font_size = _field_int(font, "max_size", "font")

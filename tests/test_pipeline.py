@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import io
 import json
 import sys
@@ -211,6 +212,38 @@ class IngestTests(unittest.TestCase):
         broken["font"]["min_size"] = 100
         with self.assertRaises(IngestError):
             parse_profile(broken)
+
+    def test_profile_font_name_validation(self):
+        raw = json.loads(
+            (ROOT / "config" / "default_profile.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for valid_name in ("Noto Sans CJK SC", "思源黑体-Regular 2", "  Arial  "):
+            candidate = json.loads(json.dumps(raw))
+            candidate["font"]["name"] = valid_name
+            parsed = parse_profile(candidate)
+            self.assertEqual(parsed.font_name, valid_name.strip())
+
+        for invalid_name in (
+            "",
+            "   ",
+            "Arial,999",
+            "Arial\nDialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,INJECT",
+            "Arial\r\n; comment",
+            "Arial\r",
+            "Arial\n",
+            "Arial\u2028LineSep",
+            "Arial\u2029ParaSep",
+            "Arial\x00Null",
+            "Arial\tTab",
+            "Arial\x7fDel",
+        ):
+            candidate = json.loads(json.dumps(raw))
+            candidate["font"]["name"] = invalid_name
+            with self.subTest(font_name=invalid_name):
+                with self.assertRaises(IngestError):
+                    parse_profile(candidate)
 
     def test_invalid_comment_document_raises(self):
         with self.assertRaises(IngestError):
@@ -620,11 +653,39 @@ class AssExporterTests(unittest.TestCase):
         )
 
     def test_text_escaping(self):
+        self.assertEqual(escape_ass_text(r"A\B"), "A\\\u200bB")
+        self.assertNotIn("\\\\", escape_ass_text(r"A\B"))
+
         escaped = escape_ass_text("测试{tag}\n下一行\\N")
-        self.assertIn("\\{tag\\}", escaped)
+        self.assertIn("\uff5btag\uff5d", escaped)
         self.assertIn("下一行", escaped)
         self.assertNotIn("\n", escaped)
-        self.assertIn("\\\\N", escaped)
+        self.assertNotIn("{", escaped)
+        self.assertNotIn("}", escaped)
+        self.assertNotIn("\\N", escaped)
+        self.assertNotIn("\\\\", escaped)
+        self.assertIn("\\\u200bN", escaped)
+
+        for sample in (
+            "line1\r\nline2\rline3\nline4",
+            r"Hello\NWorld",
+            r"Hello\nWorld",
+            r"Hello\hWorld",
+            r"\\N",
+            "{",
+            "}",
+            r"{a{\fs200}}",
+        ):
+            with self.subTest(sample=sample):
+                result = escape_ass_text(sample)
+                self.assertNotIn("\r", result)
+                self.assertNotIn("\n", result)
+                self.assertNotIn("{", result)
+                self.assertNotIn("}", result)
+                self.assertNotIn("\\N", result)
+                self.assertNotIn("\\n", result)
+                self.assertNotIn("\\h", result)
+                self.assertNotIn("\\\\", result)
 
     def test_render_ass_structure_and_events(self):
         profile = default_profile()
@@ -661,7 +722,7 @@ class AssExporterTests(unittest.TestCase):
 
     def test_escaping_in_exported_dialogue_and_write(self):
         profile = default_profile()
-        comments = [make_comment(0, 1.0, "文本{override}")]
+        comments = [make_comment(0, 1.0, r"文本{override}\N换行\h空格")]
         features = extract_features(comments, [], profile)
         styles = map_styles(comments, features.vectors, profile)
         layout = layout_comments(
@@ -672,13 +733,182 @@ class AssExporterTests(unittest.TestCase):
             profile,
         )
         content = render_ass(layout.placements, profile)
-        self.assertIn("文本\\{override\\}", content)
+        dialogue_lines = [
+            line for line in content.splitlines() if line.startswith("Dialogue:")
+        ]
+        self.assertEqual(len(dialogue_lines), 1)
+        text_field = dialogue_lines[0].split(",", 9)[9]
+        user_payload = text_field.split("}", 1)[1]
+        self.assertIn("文本\uff5boverride\uff5d", user_payload)
+        self.assertNotIn("{", user_payload)
+        self.assertNotIn("}", user_payload)
+        self.assertNotIn("\\N", user_payload)
+        self.assertNotIn("\\n", user_payload)
+        self.assertNotIn("\\h", user_payload)
+        self.assertNotIn("\\\\", user_payload)
 
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "nested" / "preview.ass"
             returned = write_ass(target, layout.placements, profile)
             self.assertEqual(returned, target)
             self.assertEqual(target.read_text(encoding="utf-8"), content)
+
+    def test_render_ass_rejects_unsafe_font_name(self):
+        base_profile = default_profile()
+        for valid_name in ("Noto Sans CJK SC", "思源黑体-Regular 2"):
+            valid_profile = replace(base_profile, font_name=valid_name)
+            content = render_ass([], valid_profile)
+            self.assertIn(f"Style: Default,{valid_name},", content)
+
+        for invalid_name in (
+            "",
+            "   ",
+            "Arial,999",
+            "Arial\nDialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,INJECT",
+            "Arial\r\n; comment",
+            "Arial\r",
+            "Arial\u2028LineSep",
+            "Arial\u2029ParaSep",
+            "Arial\x00Null",
+            "Arial\x07Bell",
+            "Arial\x7fDel",
+        ):
+            bad_profile = replace(base_profile, font_name=invalid_name)
+            with self.subTest(font_name=invalid_name):
+                with self.assertRaises(ValueError):
+                    render_ass([], bad_profile)
+                with tempfile.TemporaryDirectory() as tmp:
+                    target = Path(tmp) / "blocked.ass"
+                    with self.assertRaises(ValueError):
+                        write_ass(target, [], bad_profile)
+                    self.assertFalse(target.exists())
+
+    def test_libass_rendering_regression(self):
+        try:
+            lib = ctypes.CDLL("libass.so.9")
+        except OSError:
+            self.skipTest("libass.so.9 is not available")
+
+        class _AssImage(ctypes.Structure):
+            pass
+
+        _AssImage._fields_ = [
+            ("w", ctypes.c_int),
+            ("h", ctypes.c_int),
+            ("stride", ctypes.c_int),
+            ("bitmap", ctypes.c_void_p),
+            ("color", ctypes.c_uint32),
+            ("dst_x", ctypes.c_int),
+            ("dst_y", ctypes.c_int),
+            ("next", ctypes.POINTER(_AssImage)),
+            ("type", ctypes.c_int),
+        ]
+
+        msg_cb_type = ctypes.CFUNCTYPE(
+            None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_void_p
+        )
+        lib.ass_library_init.restype = ctypes.c_void_p
+        lib.ass_library_done.argtypes = [ctypes.c_void_p]
+        lib.ass_set_message_cb.argtypes = [
+            ctypes.c_void_p,
+            msg_cb_type,
+            ctypes.c_void_p,
+        ]
+        lib.ass_renderer_init.argtypes = [ctypes.c_void_p]
+        lib.ass_renderer_init.restype = ctypes.c_void_p
+        lib.ass_renderer_done.argtypes = [ctypes.c_void_p]
+        lib.ass_set_frame_size.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        lib.ass_set_fonts.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_int,
+        ]
+        lib.ass_read_memory.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+        ]
+        lib.ass_read_memory.restype = ctypes.c_void_p
+        lib.ass_free_track.argtypes = [ctypes.c_void_p]
+        lib.ass_render_frame.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_longlong,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        lib.ass_render_frame.restype = ctypes.POINTER(_AssImage)
+
+        def measure_bbox(ass_doc: str, timestamp_ms: int = 1500) -> tuple[int, int]:
+            library = lib.ass_library_init()
+            cb = msg_cb_type(lambda level, fmt, args, data: None)
+            lib.ass_set_message_cb(library, cb, None)
+            renderer = lib.ass_renderer_init(library)
+            try:
+                lib.ass_set_frame_size(renderer, 1920, 1080)
+                lib.ass_set_fonts(renderer, None, b"sans-serif", 1, None, 1)
+                raw_bytes = ass_doc.encode("utf-8")
+                track = lib.ass_read_memory(library, raw_bytes, len(raw_bytes), None)
+                try:
+                    changed = ctypes.c_int(0)
+                    img = lib.ass_render_frame(
+                        renderer, track, timestamp_ms, ctypes.byref(changed)
+                    )
+                    min_x = min_y = 10**9
+                    max_x = max_y = -1
+                    cur = img
+                    while cur:
+                        node = cur.contents
+                        if node.w > 0 and node.h > 0:
+                            min_x = min(min_x, node.dst_x)
+                            min_y = min(min_y, node.dst_y)
+                            max_x = max(max_x, node.dst_x + node.w)
+                            max_y = max(max_y, node.dst_y + node.h)
+                        cur = node.next
+                    return (max_x - min_x, max_y - min_y) if max_x >= 0 else (0, 0)
+                finally:
+                    lib.ass_free_track(track)
+            finally:
+                lib.ass_renderer_done(renderer)
+                lib.ass_library_done(library)
+
+        profile = default_profile()
+
+        def render_single(text: str) -> str:
+            comments = [make_comment(0, 1.0, text, mode=5)]
+            layout = run_layout(comments, profile=profile)
+            return render_ass(layout.placements, profile)
+
+        base_ass = render_single("PLACEHOLDER")
+        raw_single_bs_w, _ = measure_bbox(base_ass.replace("PLACEHOLDER", r"A\B"))
+        raw_double_bs_w, _ = measure_bbox(base_ass.replace("PLACEHOLDER", r"A\\B"))
+        escaped_bs_w, _ = measure_bbox(render_single(r"A\B"))
+        self.assertGreater(raw_double_bs_w, raw_single_bs_w)
+        self.assertEqual(escaped_bs_w, raw_single_bs_w)
+
+        _, raw_wrapped_h = measure_bbox(
+            base_ass.replace("PLACEHOLDER", r"Hello\NWorld")
+        )
+        _, plain_h = measure_bbox(render_single("HelloWorld"))
+        self.assertGreater(raw_wrapped_h, plain_h * 1.5)
+        for seq_text in (r"Hello\NWorld", r"Hello\nWorld", r"Hello\hWorld"):
+            with self.subTest(text=seq_text):
+                _, escaped_h = measure_bbox(render_single(seq_text))
+                self.assertLess(escaped_h, raw_wrapped_h)
+
+        _, raw_override_h = measure_bbox(
+            base_ass.replace("PLACEHOLDER", r"{\fs200}Hello")
+        )
+        _, escaped_override_h = measure_bbox(render_single(r"{\fs200}Hello"))
+        self.assertGreater(raw_override_h, plain_h * 2)
+        self.assertLess(escaped_override_h, raw_override_h)
 
 
 class PipelineTests(unittest.TestCase):
@@ -761,6 +991,95 @@ class PipelineTests(unittest.TestCase):
                 )
             self.assertEqual(code, 1)
             self.assertIn("error", stderr.getvalue())
+
+    def test_cli_neutralizes_override_and_backslash_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comments_path = Path(tmp) / "comments.json"
+            output_path = Path(tmp) / "preview.ass"
+            report_path = Path(tmp) / "report.json"
+            comments_path.write_text(
+                json.dumps(
+                    [
+                        {"time": 1.0, "text": r"{\fs200}MARKER_OVERRIDE"},
+                        {"time": 2.0, "text": r"MARKER_LINE1\NMARKER_LINE2"},
+                        {"time": 3.0, "text": r"MARKER_SOFT\nAND\hSPACE"},
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = main(
+                    [
+                        "--comments",
+                        str(comments_path),
+                        "--frames",
+                        str(ROOT / "samples" / "frame_saliency.json"),
+                        "--profile",
+                        str(ROOT / "config" / "default_profile.json"),
+                        "--output",
+                        str(output_path),
+                        "--report",
+                        str(report_path),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            content = output_path.read_text(encoding="utf-8")
+            dialogue_lines = [
+                line
+                for line in content.splitlines()
+                if line.startswith("Dialogue:")
+            ]
+            self.assertEqual(len(dialogue_lines), 3)
+            for line in dialogue_lines:
+                text_field = line.split(",", 9)[9]
+                user_payload = text_field.split("}", 1)[1]
+                self.assertNotIn("{", user_payload)
+                self.assertNotIn("}", user_payload)
+                self.assertNotIn("\\N", user_payload)
+                self.assertNotIn("\\n", user_payload)
+                self.assertNotIn("\\h", user_payload)
+                self.assertNotIn("\\\\", user_payload)
+
+    def test_cli_rejects_malicious_font_name(self):
+        raw_profile = json.loads(
+            (ROOT / "config" / "default_profile.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        raw_profile["font"]["name"] = (
+            "Arial,999\n"
+            "; INJECTED_ASS_COMMENT_MARKER\n"
+            "Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,INJECTED_DIALOGUE_MARKER"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            profile_path = Path(tmp) / "malicious_profile.json"
+            output_path = Path(tmp) / "preview.ass"
+            report_path = Path(tmp) / "report.json"
+            profile_path.write_text(
+                json.dumps(raw_profile, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = main(
+                    [
+                        "--comments",
+                        str(ROOT / "samples" / "sample_comments.json"),
+                        "--frames",
+                        str(ROOT / "samples" / "frame_saliency.json"),
+                        "--profile",
+                        str(profile_path),
+                        "--output",
+                        str(output_path),
+                        "--report",
+                        str(report_path),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertIn("font.name", stderr.getvalue())
+            self.assertFalse(output_path.exists())
 
     def test_sample_burst_shrinks_ordinary_comments_and_reduces_collisions(self):
         profile = default_profile()
