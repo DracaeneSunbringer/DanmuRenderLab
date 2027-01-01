@@ -1,0 +1,113 @@
+{
+  "video": {
+    "duration": 24.0,
+    "width": 1920,
+    "height": 1080
+  },
+  "frames": [
+    {
+      "time": 0.0,
+      "brightness": 0.18,
+      "saliency": 0.85,
+      "regions": [
+        {"x": 0.25, "y": 0.25, "width": 0.5, "height": 0.35, "score": 0.85}
+      ]
+    },
+    {
+      "time": 2.0,
+      "brightness": 0.62,
+      "saliency": 0.7,
+      "regions": [
+        {"x": 0.2, "y": 0.0, "width": 0.6, "height": 0.3, "score": 0.7}
+      ]
+    },
+    {
+      "time": 4.0,
+      "brightness": 0.85,
+      "saliency": 0.55,
+      "regions": [
+        {"x": 0.3, "y": 0.65, "width": 0.4, "height": 0.3, "score": 0.55}
+      ]
+    },
+    {
+      "time": 6.0,
+      "brightness": 0.35,
+      "saliency": 0.9,
+      "regions": [
+        {"x": 0.2, "y": 0.2, "width": 0.6, "height": 0.5, "score": 0.9}
+      ]
+    },
+    {
+      "time": 8.0,
+      "brightness": 0.55,
+      "saliency": 0.78,
+      "regions": [
+        {"x": 0.15, "y": 0.05, "width": 0.7, "height": 0.28, "score": 0.78}
+      ]
+    },
+    {
+      "time": 10.0,
+      "brightness": 0.9,
+      "saliency": 0.6,
+      "regions": [
+        {"x": 0.25, "y": 0.3, "width": 0.5, "height": 0.35, "score": 0.6}
+      ]
+    },
+    {
+      "time": 12.0,
+      "brightness": 0.15,
+      "saliency": 0.5,
+      "regions": [
+        {"x": 0.3, "y": 0.7, "width": 0.4, "height": 0.25, "score": 0.5}
+      ]
+    },
+    {
+      "time": 14.0,
+      "brightness": 0.7,
+      "saliency": 0.75,
+      "regions": [
+        {"x": 0.2, "y": 0.15, "width": 0.6, "height": 0.45, "score": 0.75}
+      ]
+    },
+    {
+      "time": 16.0,
+      "brightness": 0.28,
+      "saliency": 0.65,
+      "regions": [
+        {"x": 0.15, "y": 0.0, "width": 0.7, "height": 0.3, "score": 0.65}
+      ]
+    },
+    {
+      "time": 18.0,
+      "brightness": 0.8,
+      "saliency": 0.8,
+      "regions": [
+        {"x": 0.2, "y": 0.25, "width": 0.6, "height": 0.4, "score": 0.8}
+      ]
+    },
+    {
+      "time": 20.0,
+      "brightness": 0.45,
+      "saliency": 0.58,
+      "regions": [
+        {"x": 0.3, "y": 0.65, "width": 0.4, "height": 0.3, "score": 0.58}
+      ]
+    },
+    {
+      "time": 22.0,
+      "brightness": 0.65,
+      "saliency": 0.72,
+      "regions": [
+        {"x": 0.2, "y": 0.08, "width": 0.6, "height": 0.3, "score": 0.72}
+      ]
+    },
+    {
+      "time": 24.0,
+      "brightness": 0.3,
+      "saliency": 0.5,
+      "regions": [
+        {"x": 0.25, "y": 0.3, "width": 0.5, "height": 0.35, "score": 0.5}
+      ]
+    }
+  ]
+}

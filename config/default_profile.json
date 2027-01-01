@@ -1,0 +1,55 @@
+{
+  "profile_name": "default",
+  "screen": {
+    "width": 1920,
+    "height": 1080
+  },
+  "font": {
+    "name": "Noto Sans CJK SC",
+    "base_size": 46,
+    "min_size": 30,
+    "max_size": 68,
+    "line_height_ratio": 1.35
+  },
+  "margins": {
+    "x": 24,
+    "y": 28
+  },
+  "layout": {
+    "scroll_speed_px_per_sec": 220.0,
+    "scroll_padding": 8,
+    "scroll_gap_px": 18,
+    "fixed_duration": 4.2,
+    "fixed_gap_seconds": 0.12,
+    "saliency_penalty": 0.65,
+    "saliency_avoid_threshold": 0.12
+  },
+  "features": {
+    "density_window": 3.0,
+    "density_step": 0.5,
+    "density_saturation": 3.0,
+    "hot_weight_density": 0.55,
+    "hot_weight_keyword": 0.45,
+    "keywords": {
+      "高能": 0.9,
+      "名场面": 1.0,
+      "泪目": 0.8,
+      "精彩": 0.7,
+      "前方": 0.6,
+      "BGM": 0.6,
+      "打卡": 0.5,
+      "第一次": 0.4
+    }
+  },
+  "style": {
+    "alpha_base": 18,
+    "alpha_density_decay": 130,
+    "alpha_max": 190,
+    "outline_min": 1.6,
+    "outline_max": 4.2,
+    "outline_brightness_gain": 0.55,
+    "outline_contrast_gain": 0.45,
+    "outline_saliency_gain": 0.2,
+    "shadow": 0.8
+  }
+}
