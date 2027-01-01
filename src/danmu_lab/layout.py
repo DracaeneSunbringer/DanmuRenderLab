@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Sequence
 
 from .features import FrameProvider
 from .schema import (
@@ -192,17 +192,14 @@ def layout_comments(
                 occupancy[kind][lane] = kept_fixed
                 lane_conflicts.append(conflicts)
 
-        free_lanes = [
-            lane for lane in range(lane_count) if lane_conflicts[lane] == 0
-        ]
+        free_lanes = [lane for lane in range(lane_count) if lane_conflicts[lane] == 0]
         if free_lanes:
             chosen = min(free_lanes, key=lambda lane: (lane_costs[lane], lane))
         else:
             chosen = min(
                 range(lane_count),
                 key=lambda lane: (
-                    lane_conflicts[lane]
-                    + lane_costs[lane] * profile.saliency_penalty,
+                    lane_conflicts[lane] + lane_costs[lane] * profile.saliency_penalty,
                     lane_costs[lane],
                     lane,
                 ),
@@ -213,9 +210,7 @@ def layout_comments(
                 _ScrollOccupant(start=start, width=text_width)
             )
         else:
-            occupancy[kind][chosen].append(
-                _FixedOccupant(start=start, end=end)
-            )
+            occupancy[kind][chosen].append(_FixedOccupant(start=start, end=end))
         lane_usage[kind][chosen] += 1
 
         band_top_px, band_bottom_px = _band_pixels(
@@ -246,19 +241,13 @@ def layout_comments(
                 text_width=text_width,
                 conflicts=lane_conflicts[chosen],
                 saliency_cost=saliency_cost,
-                avoids_saliency=(
-                    saliency_cost <= profile.saliency_avoid_threshold
-                ),
+                avoids_saliency=(saliency_cost <= profile.saliency_avoid_threshold),
             )
         )
 
     collision_count = sum(item.conflicts for item in placements)
-    conflicting_placements = sum(
-        1 for item in placements if item.conflicts > 0
-    )
-    saliency_avoided = sum(
-        1 for item in placements if item.avoids_saliency
-    )
+    conflicting_placements = sum(1 for item in placements if item.conflicts > 0)
+    saliency_avoided = sum(1 for item in placements if item.avoids_saliency)
     mean_saliency_cost = (
         sum(item.saliency_cost for item in placements) / len(placements)
         if placements

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Sequence
+from collections.abc import Sequence
 
 from .schema import (
     DanmakuComment,
@@ -43,16 +43,15 @@ def map_style(
     brightness = _clamp(feature.brightness, 0.0, 1.0)
     saliency = _clamp(feature.saliency, 0.0, 1.0)
 
-    scaled_size = profile.base_font_size + (
-        profile.max_font_size - profile.base_font_size
-    ) * hot_score
-    font_size = int(
-        round(
-            _clamp(
-                scaled_size,
-                float(profile.min_font_size),
-                float(profile.max_font_size),
-            )
+    scaled_size = (
+        profile.base_font_size
+        + (profile.max_font_size - profile.base_font_size) * hot_score
+    )
+    font_size = round(
+        _clamp(
+            scaled_size,
+            float(profile.min_font_size),
+            float(profile.max_font_size),
         )
     )
 
@@ -61,7 +60,7 @@ def map_style(
     alpha_value = profile.alpha_base + (
         profile.alpha_density_decay * density_ratio * (1.0 - hot_score)
     )
-    alpha = int(round(_clamp(alpha_value, 0.0, float(profile.alpha_max))))
+    alpha = round(_clamp(alpha_value, 0.0, float(profile.alpha_max)))
 
     text_luminance = relative_luminance(comment.color)
     # Pick black or white outline by combined distance from background and text.
@@ -77,9 +76,9 @@ def map_style(
         0.0,
         1.0,
     )
-    outline_width = profile.outline_min + (
-        profile.outline_max - profile.outline_min
-    ) * demand
+    outline_width = (
+        profile.outline_min + (profile.outline_max - profile.outline_min) * demand
+    )
 
     return StyleSpec(
         font_name=profile.font_name,

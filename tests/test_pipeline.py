@@ -146,9 +146,7 @@ class IngestTests(unittest.TestCase):
             sorted(item.time for item in sample_comments),
         )
 
-        frames, frame_warnings = load_frames(
-            ROOT / "samples" / "frame_saliency.json"
-        )
+        frames, frame_warnings = load_frames(ROOT / "samples" / "frame_saliency.json")
         self.assertGreater(len(frames), 5)
         self.assertEqual(frame_warnings, [])
         self.assertTrue(all(0.0 <= frame.brightness <= 1.0 for frame in frames))
@@ -198,9 +196,7 @@ class IngestTests(unittest.TestCase):
         self.assertGreater(profile.density_saturation, 0.0)
 
         raw = json.loads(
-            (ROOT / "config" / "default_profile.json").read_text(
-                encoding="utf-8"
-            )
+            (ROOT / "config" / "default_profile.json").read_text(encoding="utf-8")
         )
         broken = json.loads(json.dumps(raw))
         del broken["screen"]
@@ -372,17 +368,13 @@ class LayoutTests(unittest.TestCase):
 
     def test_scroll_collision_avoidance_and_high_density(self):
         profile = default_profile()
-        comments = [
-            make_comment(index, 1.0, "测试弹幕") for index in range(3)
-        ]
+        comments = [make_comment(index, 1.0, "测试弹幕") for index in range(3)]
         result = run_layout(comments, profile=profile)
         self.assertEqual(result.collision_count, 0)
         self.assertEqual(result.conflicting_placements, 0)
         self.assertEqual(len({item.lane for item in result.placements}), 3)
 
-        dense_comments = [
-            make_comment(index, 1.0, "高密度弹幕") for index in range(15)
-        ]
+        dense_comments = [make_comment(index, 1.0, "高密度弹幕") for index in range(15)]
         dense_result = run_layout(dense_comments, profile=profile)
         self.assertEqual(len(dense_result.placements), 15)
         self.assertGreater(dense_result.collision_count, 0)
@@ -402,9 +394,7 @@ class LayoutTests(unittest.TestCase):
         result = run_layout(comments, profile=profile)
         self.assertEqual(result.collision_count, 0)
         top_items = [item for item in result.placements if item.kind == "top"]
-        bottom_items = [
-            item for item in result.placements if item.kind == "bottom"
-        ]
+        bottom_items = [item for item in result.placements if item.kind == "bottom"]
         self.assertEqual(len(top_items), 2)
         self.assertEqual(len(bottom_items), 1)
         self.assertNotEqual(top_items[0].lane, top_items[1].lane)
@@ -500,9 +490,7 @@ class AssExporterTests(unittest.TestCase):
         self.assertIn("\\alpha&H", content)
         self.assertIn("\\3c&H", content)
         dialogue_lines = [
-            line
-            for line in content.splitlines()
-            if line.startswith("Dialogue:")
+            line for line in content.splitlines() if line.startswith("Dialogue:")
         ]
         self.assertEqual(len(dialogue_lines), len(layout.placements))
         self.assertTrue(all("Default,,0,0,0,," in line for line in dialogue_lines))
@@ -532,9 +520,7 @@ class AssExporterTests(unittest.TestCase):
 class PipelineTests(unittest.TestCase):
     def test_sample_pipeline_end_to_end(self):
         profile = default_profile()
-        sample_comments, _ = load_comments(
-            ROOT / "samples" / "sample_comments.json"
-        )
+        sample_comments, _ = load_comments(ROOT / "samples" / "sample_comments.json")
         with tempfile.TemporaryDirectory() as tmp:
             output_path = Path(tmp) / "preview.ass"
             report_path = Path(tmp) / "report.json"
@@ -551,8 +537,12 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(report["inputs"]["warnings"], [])
             self.assertGreater(report["features"]["density_peak"], 0.0)
             self.assertIsNotNone(report["features"]["density_peak_time"])
-            self.assertGreaterEqual(report["styles"]["min_font_size"], profile.min_font_size)
-            self.assertLessEqual(report["styles"]["max_font_size"], profile.max_font_size)
+            self.assertGreaterEqual(
+                report["styles"]["min_font_size"], profile.min_font_size
+            )
+            self.assertLessEqual(
+                report["styles"]["max_font_size"], profile.max_font_size
+            )
             self.assertGreaterEqual(report["layout"]["saliency_avoided"], 1)
             self.assertEqual(
                 sum(sum(counts) for counts in report["layout"]["lane_usage"].values()),

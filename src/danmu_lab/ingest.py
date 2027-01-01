@@ -156,8 +156,7 @@ def parse_comments(data: Any) -> tuple[list[DanmakuComment], list[str]]:
 
     parsed.sort(key=lambda entry: (entry[0], entry[1]))
     comments = [
-        replace(comment, index=index)
-        for index, (_, _, comment) in enumerate(parsed)
+        replace(comment, index=index) for index, (_, _, comment) in enumerate(parsed)
     ]
     return comments, warnings
 
@@ -365,9 +364,7 @@ def parse_profile(data: Any) -> RenderProfile:
     alpha_max = _field_int(style, "alpha_max", "style")
     outline_min = _field_float(style, "outline_min", "style")
     outline_max = _field_float(style, "outline_max", "style")
-    outline_brightness_gain = _field_float(
-        style, "outline_brightness_gain", "style"
-    )
+    outline_brightness_gain = _field_float(style, "outline_brightness_gain", "style")
     outline_contrast_gain = _field_float(style, "outline_contrast_gain", "style")
     outline_saliency_gain = _field_float(style, "outline_saliency_gain", "style")
     shadow = _field_float(style, "shadow", "style")

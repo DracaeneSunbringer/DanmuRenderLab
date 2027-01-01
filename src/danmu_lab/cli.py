@@ -6,8 +6,8 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -128,14 +128,10 @@ def run_pipeline(
                 else round(feature_result.peak_time, 6)
             ),
             "mean_density": (
-                round(sum(densities) / len(densities), 6)
-                if densities
-                else 0.0
+                round(sum(densities) / len(densities), 6) if densities else 0.0
             ),
             "mean_hot_score": (
-                round(sum(hot_scores) / len(hot_scores), 6)
-                if hot_scores
-                else 0.0
+                round(sum(hot_scores) / len(hot_scores), 6) if hot_scores else 0.0
             ),
         },
         "styles": {

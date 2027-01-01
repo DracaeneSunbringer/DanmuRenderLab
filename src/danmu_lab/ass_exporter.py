@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from .schema import (
     KIND_BOTTOM,
@@ -16,7 +16,7 @@ from .schema import (
 
 def format_ass_time(seconds: float) -> str:
     """Format seconds as ASS H:MM:SS.cc time."""
-    centiseconds = int(round(max(0.0, seconds) * 100.0))
+    centiseconds = round(max(0.0, seconds) * 100.0)
     hours, remainder = divmod(centiseconds, 360000)
     minutes, remainder = divmod(remainder, 6000)
     secs, cs = divmod(remainder, 100)
@@ -44,11 +44,7 @@ def format_ass_override_color(color: int) -> str:
 
 def escape_ass_text(text: str) -> str:
     """Neutralize newlines, override braces and backslash sequences."""
-    normalized = (
-        text.replace("\r\n", " ")
-        .replace("\r", " ")
-        .replace("\n", " ")
-    )
+    normalized = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
     normalized = normalized.replace("\\", "\\\\")
     normalized = normalized.replace("{", "\\{").replace("}", "\\}")
     return normalized
@@ -123,15 +119,11 @@ def render_ass(
         tags.append(f"\\fs{style.font_size}")
         tags.append(f"\\alpha&H{style.alpha & 0xFF:02X}&")
         tags.append(f"\\c{format_ass_override_color(style.primary_color)}")
-        tags.append(
-            f"\\3c{format_ass_override_color(style.outline_color)}"
-        )
+        tags.append(f"\\3c{format_ass_override_color(style.outline_color)}")
         tags.append(f"\\bord{style.outline_width:.2f}")
         tags.append(f"\\shad{style.shadow:.2f}")
 
-        text = "{" + "".join(tags) + "}" + escape_ass_text(
-            placement.comment.text
-        )
+        text = "{" + "".join(tags) + "}" + escape_ass_text(placement.comment.text)
         lines.append(
             "Dialogue: 0,"
             f"{format_ass_time(placement.start_time)},"
