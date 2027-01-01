@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left, bisect_right
-from typing import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from .schema import (
     DanmakuComment,
@@ -49,7 +49,7 @@ def compute_density_curve(
     start = times[0]
     end = times[-1]
     span = end - start
-    steps = int(math.floor(span / step + 1e-9))
+    steps = math.floor(span / step + 1e-9)
 
     sample_times = [start + index * step for index in range(steps + 1)]
     if end - sample_times[-1] > 1e-9:

@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
@@ -154,9 +155,7 @@ class IngestTests(unittest.TestCase):
             sorted(item.time for item in sample_comments),
         )
 
-        frames, frame_warnings = load_frames(
-            ROOT / "samples" / "frame_saliency.json"
-        )
+        frames, frame_warnings = load_frames(ROOT / "samples" / "frame_saliency.json")
         self.assertGreater(len(frames), 5)
         self.assertEqual(frame_warnings, [])
         self.assertTrue(all(0.0 <= frame.brightness <= 1.0 for frame in frames))
@@ -206,9 +205,7 @@ class IngestTests(unittest.TestCase):
         self.assertGreater(profile.density_saturation, 0.0)
 
         raw = json.loads(
-            (ROOT / "config" / "default_profile.json").read_text(
-                encoding="utf-8"
-            )
+            (ROOT / "config" / "default_profile.json").read_text(encoding="utf-8")
         )
         broken = json.loads(json.dumps(raw))
         del broken["screen"]
@@ -222,9 +219,7 @@ class IngestTests(unittest.TestCase):
 
     def test_profile_font_name_validation(self):
         raw = json.loads(
-            (ROOT / "config" / "default_profile.json").read_text(
-                encoding="utf-8"
-            )
+            (ROOT / "config" / "default_profile.json").read_text(encoding="utf-8")
         )
         for valid_name in ("Noto Sans CJK SC", "思源黑体-Regular 2", "  Arial  "):
             candidate = json.loads(json.dumps(raw))
@@ -410,9 +405,7 @@ class FeatureTests(unittest.TestCase):
         ratios = [step / 10.0 for step in range(11)]
 
         for profile in (default, high_density_weight):
-            weight_sum = (
-                profile.hot_weight_density + profile.hot_weight_keyword
-            )
+            weight_sum = profile.hot_weight_density + profile.hot_weight_keyword
             for kw_weight in (0.0, 0.4, 0.8, 1.0):
                 font_sizes: list[int] = []
                 alphas: list[int] = []
@@ -445,9 +438,9 @@ class FeatureTests(unittest.TestCase):
                     font_sizes.append(style.font_size)
                     alphas.append(style.alpha)
 
-                for prev, curr in zip(font_sizes, font_sizes[1:]):
+                for prev, curr in pairwise(font_sizes):
                     self.assertLessEqual(curr, prev)
-                for prev, curr in zip(alphas, alphas[1:]):
+                for prev, curr in pairwise(alphas):
                     self.assertGreaterEqual(curr, prev)
 
                 if kw_weight == 0.0:
@@ -514,8 +507,7 @@ class FeatureTests(unittest.TestCase):
         )
 
         burst_comments = [
-            make_comment(index, 5.0 + index * 0.05, "普通弹幕")
-            for index in range(12)
+            make_comment(index, 5.0 + index * 0.05, "普通弹幕") for index in range(12)
         ] + [make_comment(12, 5.3, "高能名场面")]
         burst_features = extract_features(burst_comments, [], profile)
         burst_styles = map_styles(
@@ -564,17 +556,13 @@ class LayoutTests(unittest.TestCase):
 
     def test_scroll_collision_avoidance_and_high_density(self):
         profile = default_profile()
-        comments = [
-            make_comment(index, 1.0, "测试弹幕") for index in range(3)
-        ]
+        comments = [make_comment(index, 1.0, "测试弹幕") for index in range(3)]
         result = run_layout(comments, profile=profile)
         self.assertEqual(result.collision_count, 0)
         self.assertEqual(result.conflicting_placements, 0)
         self.assertEqual(len({item.lane for item in result.placements}), 3)
 
-        dense_comments = [
-            make_comment(index, 1.0, "高密度弹幕") for index in range(15)
-        ]
+        dense_comments = [make_comment(index, 1.0, "高密度弹幕") for index in range(15)]
         dense_result = run_layout(dense_comments, profile=profile)
         self.assertEqual(len(dense_result.placements), 15)
         self.assertGreater(dense_result.collision_count, 0)
@@ -594,9 +582,7 @@ class LayoutTests(unittest.TestCase):
         result = run_layout(comments, profile=profile)
         self.assertEqual(result.collision_count, 0)
         top_items = [item for item in result.placements if item.kind == "top"]
-        bottom_items = [
-            item for item in result.placements if item.kind == "bottom"
-        ]
+        bottom_items = [item for item in result.placements if item.kind == "bottom"]
         self.assertEqual(len(top_items), 2)
         self.assertEqual(len(bottom_items), 1)
         self.assertNotEqual(top_items[0].lane, top_items[1].lane)
@@ -674,7 +660,8 @@ class LayoutTests(unittest.TestCase):
             saliency=1.0,
             regions=(SaliencyRegion(0.2, 0.075, 0.6, 0.85, 1.0),),
         )
-        # Fill all 11 fixed-top lanes so middle lanes must be placed inside the 0.85-tall subject.
+        # Fill all 11 fixed-top lanes so middle lanes must be placed inside the
+        # 0.85-tall subject.
         comments = [make_comment(i, 1.0, "高能测试", mode=5) for i in range(11)]
         result = run_layout(comments, frames=[tall_frame], profile=profile)
         by_lane = {item.lane: item for item in result.placements}
@@ -764,7 +751,11 @@ class LayoutTests(unittest.TestCase):
             make_comment(
                 i,
                 (i % 25) * 0.15,
-                ("短" if i % 3 == 0 else ("中等长度弹幕" if i % 3 == 1 else "非常长的测试弹幕内容ABC")),
+                (
+                    "短"
+                    if i % 3 == 0
+                    else ("中等长度弹幕" if i % 3 == 1 else "非常长的测试弹幕内容ABC")
+                ),
                 mode=(1 if i % 4 else (5 if i % 2 else 4)),
             )
             for i in range(120)
@@ -903,7 +894,12 @@ class LayoutTests(unittest.TestCase):
             ),
         )
         comments = [
-            make_comment(i, 1.0 + i * 0.05, f"缓存测试{i}", mode=(1 if i % 3 == 0 else (5 if i % 3 == 1 else 4)))
+            make_comment(
+                i,
+                1.0 + i * 0.05,
+                f"缓存测试{i}",
+                mode=(1 if i % 3 == 0 else (5 if i % 3 == 1 else 4)),
+            )
             for i in range(200)
         ]
         features = extract_features(comments, [frame], profile)
@@ -1021,9 +1017,7 @@ class AssExporterTests(unittest.TestCase):
         self.assertIn("\\alpha&H", content)
         self.assertIn("\\3c&H", content)
         dialogue_lines = [
-            line
-            for line in content.splitlines()
-            if line.startswith("Dialogue:")
+            line for line in content.splitlines() if line.startswith("Dialogue:")
         ]
         self.assertEqual(len(dialogue_lines), len(layout.placements))
         self.assertTrue(all("Default,,0,0,0,," in line for line in dialogue_lines))
@@ -1222,9 +1216,7 @@ class AssExporterTests(unittest.TestCase):
 class PipelineTests(unittest.TestCase):
     def test_sample_pipeline_end_to_end(self):
         profile = default_profile()
-        sample_comments, _ = load_comments(
-            ROOT / "samples" / "sample_comments.json"
-        )
+        sample_comments, _ = load_comments(ROOT / "samples" / "sample_comments.json")
         with tempfile.TemporaryDirectory() as tmp:
             output_path = Path(tmp) / "preview.ass"
             report_path = Path(tmp) / "report.json"
@@ -1241,8 +1233,12 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(report["inputs"]["warnings"], [])
             self.assertGreater(report["features"]["density_peak"], 0.0)
             self.assertIsNotNone(report["features"]["density_peak_time"])
-            self.assertGreaterEqual(report["styles"]["min_font_size"], profile.min_font_size)
-            self.assertLessEqual(report["styles"]["max_font_size"], profile.max_font_size)
+            self.assertGreaterEqual(
+                report["styles"]["min_font_size"], profile.min_font_size
+            )
+            self.assertLessEqual(
+                report["styles"]["max_font_size"], profile.max_font_size
+            )
             self.assertGreaterEqual(report["layout"]["saliency_avoided"], 1)
             self.assertEqual(
                 sum(sum(counts) for counts in report["layout"]["lane_usage"].values()),
@@ -1335,9 +1331,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(code, 0)
             content = output_path.read_text(encoding="utf-8")
             dialogue_lines = [
-                line
-                for line in content.splitlines()
-                if line.startswith("Dialogue:")
+                line for line in content.splitlines() if line.startswith("Dialogue:")
             ]
             self.assertEqual(len(dialogue_lines), 3)
             for line in dialogue_lines:
@@ -1352,9 +1346,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_cli_rejects_malicious_font_name(self):
         raw_profile = json.loads(
-            (ROOT / "config" / "default_profile.json").read_text(
-                encoding="utf-8"
-            )
+            (ROOT / "config" / "default_profile.json").read_text(encoding="utf-8")
         )
         raw_profile["font"]["name"] = (
             "Arial,999\n"

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections import deque
 import heapq
 import math
 import unicodedata
-from typing import Sequence
+from collections import deque
+from collections.abc import Sequence
 
 from .schema import (
     KIND_BOTTOM,
@@ -25,7 +25,8 @@ from .schema import (
 
 _FrameLaneCacheEntry = tuple[
     tuple[tuple[float, float], ...],  # active region (rx1, rx2) bounds
-    tuple[tuple[tuple[int, float], ...], ...],  # region_idx -> ((lane, score*v_overlap), ...)
+    # region_idx -> ((lane, score*v_overlap), ...)
+    tuple[tuple[tuple[int, float], ...], ...],
     tuple[float, ...],  # full_x_costs per lane
     float,  # min_x across active regions
     float,  # max_x across active regions
@@ -259,9 +260,7 @@ def _single_frame_lane_costs(
     if all_one:
         return full_x_costs
     assert complements is not None
-    return [
-        _clamp01(1.0 - comp) if comp < 1.0 else 0.0 for comp in complements
-    ]
+    return [_clamp01(1.0 - comp) if comp < 1.0 else 0.0 for comp in complements]
 
 
 def _accumulate_frame_segment(
@@ -366,8 +365,7 @@ def layout_comments(
     scroll_speed = profile.scroll_speed
 
     top_pixel_bands = tuple(
-        _band_pixels(KIND_TOP, lane, profile, lane_height)
-        for lane in range(lane_count)
+        _band_pixels(KIND_TOP, lane, profile, lane_height) for lane in range(lane_count)
     )
     bottom_pixel_bands = tuple(
         _band_pixels(KIND_BOTTOM, lane, profile, lane_height)
@@ -535,9 +533,7 @@ def layout_comments(
                     frame_idx = start_idx
                     while frame_idx < frame_count:
                         cell_start = (
-                            -math.inf
-                            if frame_idx == 0
-                            else midpoints[frame_idx - 1]
+                            -math.inf if frame_idx == 0 else midpoints[frame_idx - 1]
                         )
                         cell_end = (
                             math.inf
@@ -643,26 +639,21 @@ def layout_comments(
                     lane_deque.popleft()
                 lane_conflicts[lane] = len(lane_deque)
 
-        free_lanes = [
-            lane for lane in range(lane_count) if lane_conflicts[lane] == 0
-        ]
+        free_lanes = [lane for lane in range(lane_count) if lane_conflicts[lane] == 0]
         if free_lanes:
             chosen = min(free_lanes, key=lambda lane: (lane_costs[lane], lane))
         else:
             chosen = min(
                 range(lane_count),
                 key=lambda lane: (
-                    lane_conflicts[lane]
-                    + lane_costs[lane] * profile.saliency_penalty,
+                    lane_conflicts[lane] + lane_costs[lane] * profile.saliency_penalty,
                     lane_costs[lane],
                     lane,
                 ),
             )
 
         if kind == KIND_SCROLL:
-            release_time = (
-                start + (text_width + profile.scroll_gap_px) / scroll_speed
-            )
+            release_time = start + (text_width + profile.scroll_gap_px) / scroll_speed
             heapq.heappush(scroll_occupancy[chosen], release_time)
         else:
             release_time = end + profile.fixed_gap_seconds
@@ -692,19 +683,13 @@ def layout_comments(
                 text_width=text_width,
                 conflicts=lane_conflicts[chosen],
                 saliency_cost=saliency_cost,
-                avoids_saliency=(
-                    saliency_cost <= profile.saliency_avoid_threshold
-                ),
+                avoids_saliency=(saliency_cost <= profile.saliency_avoid_threshold),
             )
         )
 
     collision_count = sum(item.conflicts for item in placements)
-    conflicting_placements = sum(
-        1 for item in placements if item.conflicts > 0
-    )
-    saliency_avoided = sum(
-        1 for item in placements if item.avoids_saliency
-    )
+    conflicting_placements = sum(1 for item in placements if item.conflicts > 0)
+    saliency_avoided = sum(1 for item in placements if item.avoids_saliency)
     mean_saliency_cost = (
         sum(item.saliency_cost for item in placements) / len(placements)
         if placements

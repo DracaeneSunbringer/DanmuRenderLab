@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-and-typecheck:
+    name: Lint & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install lint and typecheck tools
+        run: python -m pip install --upgrade pip ruff mypy
+
+      - name: Run Ruff lint check
+        run: ruff check .
+
+      - name: Run Ruff format check
+        run: ruff format --check .
+
+      - name: Run mypy type check
+        run: mypy src tests
+
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+
+      - name: Install package in editable mode
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run CLI smoke check
+        run: |
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SMOKE_DIR"' EXIT
+          danmu-render-lab \
+            --comments samples/sample_comments.json \
+            --frames samples/frame_saliency.json \
+            --profile config/default_profile.json \
+            --output "$SMOKE_DIR/preview.ass" \
+            --report "$SMOKE_DIR/report.json"
+          python -c '
+          import json, sys
+          from pathlib import Path
+
+          smoke_dir = Path(sys.argv[1])
+          ass_text = (smoke_dir / "preview.ass").read_text(encoding="utf-8")
+          assert "[Events]" in ass_text and "Dialogue:" in ass_text
+          report = json.loads((smoke_dir / "report.json").read_text(encoding="utf-8"))
+          assert report["output"]["events"] > 0
+          ' "$SMOKE_DIR"
+
+  package-check:
+    name: Build & Wheel Smoke Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Verify installed wheel in clean virtualenv
+        run: |
+          VENV_DIR="$(mktemp -d)"
+          SMOKE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$VENV_DIR" "$SMOKE_DIR"' EXIT
+          python -m venv "$VENV_DIR"
+          "$VENV_DIR/bin/python" -m pip install dist/*.whl
+          "$VENV_DIR/bin/danmu-render-lab" \
+            --comments samples/sample_comments.json \
+            --frames samples/frame_saliency.json \
+            --profile config/default_profile.json \
+            --output "$SMOKE_DIR/preview.ass" \
+            --report "$SMOKE_DIR/report.json"
+          test -s "$SMOKE_DIR/preview.ass"
+          test -s "$SMOKE_DIR/report.json"

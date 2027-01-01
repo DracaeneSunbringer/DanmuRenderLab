@@ -39,14 +39,16 @@ DanmuRenderLab/
 
 ## 快速开始
 
-在项目根目录执行：
+在项目根目录执行可编辑安装（零第三方运行时依赖）：
 
 ```bash
-# 运行完整渲染管线，默认输出 out/preview.ass 和 out/report.json
-PYTHONPATH=src python -m danmu_lab.cli
+python -m pip install -e .
+
+# 安装后直接运行 CLI，默认输出 out/preview.ass 和 out/report.json
+danmu-render-lab
 
 # 指定输入输出路径
-PYTHONPATH=src python -m danmu_lab.cli \
+danmu-render-lab \
   --comments samples/sample_comments.json \
   --frames samples/frame_saliency.json \
   --profile config/default_profile.json \
@@ -54,9 +56,13 @@ PYTHONPATH=src python -m danmu_lab.cli \
   --report out/report.json
 ```
 
-也可以直接运行脚本入口：
+也可以不安装，直接通过模块或脚本入口运行：
 
 ```bash
+# 通过模块入口运行
+PYTHONPATH=src python -m danmu_lab.cli
+
+# 或直接运行脚本入口
 python src/danmu_lab/cli.py
 ```
 
